@@ -102,7 +102,7 @@
   }
   .name-input:focus { border-color: var(--accent); outline: none; background: var(--bg); }
   .score-input {
-    width: 64px; padding: 12px 4px; font-size: 17px; text-align: center;
+    flex: 1; min-width: 0; padding: 12px 4px; font-size: 17px; text-align: center;
     background: var(--bg); color: var(--ink);
     border: 1px solid var(--line); border-radius: 10px;
     -moz-appearance: textfield; appearance: textfield;
@@ -110,6 +110,19 @@
   .score-input::-webkit-outer-spin-button, .score-input::-webkit-inner-spin-button { -webkit-appearance: none; margin: 0; }
   .score-input:focus { border-color: var(--accent); outline: none; }
   .score-input.negative { color: var(--danger); }
+  .score-cell { min-width: 128px; }
+  .field { margin-bottom: 6px; }
+  .field > label { display: block; font-size: 11px; color: var(--muted); margin-bottom: 2px; }
+  .score-row { display: flex; gap: 6px; align-items: center; }
+  .sign-btn {
+    width: 30px; height: 46px; flex: none;
+    font-size: 20px; line-height: 1;
+    border-radius: 8px; border: 1px solid var(--line);
+    background: var(--card-2); color: var(--ink); cursor: pointer;
+  }
+  .sign-btn:active { background: #2e3d34; }
+  .cell-sum { font-size: 13px; color: var(--muted); text-align: center; border-top: 1px solid var(--line); padding-top: 5px; margin-top: 2px; }
+  .cell-sum strong.neg { color: var(--danger); }
   .total-cell.leader { color: var(--accent); }
   .total-cell.leader::after { content: " ★"; }
   .del-round {
@@ -133,7 +146,7 @@
 <div class="wrap">
   <header>
     <h1>Hand &amp; Foot Scorekeeper</h1>
-    <p class="sub">Pick your players, then keep score round by round. First to 1,000 wins &mdash; totals update as you type.</p>
+    <p class="sub">Pick your players, then keep score round by round. Each round has two entries per player: canastas and cards. First to 1,000 wins &mdash; totals update as you type.</p>
   </header>
 
   <main>
@@ -174,7 +187,8 @@
     <details>
       <summary>How scoring works</summary>
       <ul>
-        <li>Each round, your score is the points from your melds and canastas, <strong>minus</strong> the cards left in your hand and foot when the round ends. Scores can be negative &mdash; enter them with a minus sign.</li>
+        <li>Each round has <strong>two entries</strong> per player: your <strong>total canastas</strong> and your <strong>total cards</strong> (melds, minus the cards left in your hand and foot when the round ends). The round score is the two added together, and it shows under each player&rsquo;s entries.</li>
+        <li>Scores can be negative &mdash; tap the <strong>&minus;</strong> button next to a number to flip its sign, or type a minus sign.</li>
         <li><strong>Card values:</strong> jokers 50, aces and 2s 20, kings through 8s 10, 7s through 4s and black 3s 5.</li>
         <li><strong>Canastas:</strong> clean (no wild cards) 500, dirty (with wild cards) 300.</li>
         <li><strong>Red 3s</strong> are bonus cards &mdash; agree their value before the first round (commonly 500).</li>
@@ -212,6 +226,12 @@
   var setupNames = state.players.slice();
   while (setupNames.length < setupCount) setupNames.push('');
 
+  function numOrNull(v) {
+    if (v === null || v === undefined || v === '' || v === '-') return null;
+    var n = parseInt(v, 10);
+    return isNaN(n) ? null : n;
+  }
+
   function load() {
     try {
       var raw = window.localStorage.getItem(STORAGE_KEY);
@@ -219,6 +239,16 @@
       var parsed = JSON.parse(raw);
       if (!parsed || !Array.isArray(parsed.players) || !Array.isArray(parsed.rounds)) return null;
       if (parsed.players.length < MIN_PLAYERS) return null;
+      // Migrate v1 cells (a single number per player per round) to the
+      // two-entry shape. The old round total is kept under "cards" so
+      // saved totals are unchanged.
+      parsed.rounds = parsed.rounds.map(function (round) {
+        return (round || []).map(function (cell) {
+          if (cell && typeof cell === 'object') return { can: numOrNull(cell.can), cards: numOrNull(cell.cards) };
+          if (typeof cell === 'number') return { can: null, cards: cell };
+          return { can: null, cards: null };
+        });
+      });
       return parsed;
     } catch (e) {
       return null;
@@ -270,12 +300,36 @@
     return isNaN(n) ? 0 : n;
   }
 
+  function cleanScoreText(s) {
+    var neg = s.charAt(0) === '-';
+    var digits = s.replace(/[^0-9]/g, '');
+    if (digits === '') return neg ? '-' : '';
+    return (neg ? '-' : '') + digits;
+  }
+
+  function cellTotal(cell) {
+    if (!cell) return 0;
+    if (typeof cell === 'number') return cell;
+    return scoreValue(cell.can) + scoreValue(cell.cards);
+  }
+
+  function cellHasValue(cell) {
+    if (!cell) return false;
+    if (typeof cell === 'number') return true;
+    return (cell.can !== null && cell.can !== undefined && cell.can !== '') ||
+           (cell.cards !== null && cell.cards !== undefined && cell.cards !== '');
+  }
+
+  function signLabel(v) {
+    return scoreValue(v) < 0 ? '+' : '\u2212';
+  }
+
   function totals() {
     var sums = [];
     for (var p = 0; p < state.players.length; p++) sums.push(0);
     state.rounds.forEach(function (round) {
       for (var p = 0; p < state.players.length; p++) {
-        sums[p] += scoreValue(round[p]);
+        sums[p] += cellTotal(round[p]);
       }
     });
     return sums;
@@ -302,6 +356,71 @@
     });
   }
 
+  function updateCellSum(sumEl, cell) {
+    sumEl.innerHTML = '';
+    if (!cellHasValue(cell)) {
+      sumEl.textContent = '\u2014';
+      return;
+    }
+    var total = cellTotal(cell);
+    var strong = document.createElement('strong');
+    strong.textContent = fmt(total);
+    if (total < 0) strong.classList.add('neg');
+    sumEl.appendChild(strong);
+  }
+
+  function makeField(r, p, field, label, val, sumEl) {
+    var wrap = document.createElement('div');
+    wrap.className = 'field';
+    var lab = document.createElement('label');
+    lab.textContent = label;
+    wrap.appendChild(lab);
+    var row = document.createElement('div');
+    row.className = 'score-row';
+    var btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'sign-btn';
+    btn.textContent = signLabel(val);
+    btn.setAttribute('aria-label', 'Flip sign of ' + label.toLowerCase() + ' for ' + state.players[p] + ', round ' + (r + 1));
+    btn.title = 'Make negative / positive';
+    var input = document.createElement('input');
+    input.type = 'text';
+    input.inputMode = 'numeric';
+    input.className = 'score-input';
+    input.setAttribute('aria-label', 'Round ' + (r + 1) + ' ' + label.toLowerCase() + ' for ' + state.players[p]);
+    if (val !== null && val !== undefined && val !== '') input.value = String(val);
+    if (scoreValue(val) < 0) input.classList.add('negative');
+    btn.addEventListener('click', function () {
+      var cur = state.rounds[r][p][field];
+      var next;
+      if (cur === null || cur === undefined || cur === '') next = '-';
+      else if (cur === '-') next = null;
+      else next = -scoreValue(cur);
+      state.rounds[r][p][field] = next;
+      input.value = next === null ? '' : String(next);
+      input.classList.toggle('negative', scoreValue(next) < 0);
+      btn.textContent = signLabel(next);
+      updateCellSum(sumEl, state.rounds[r][p]);
+      renderTotals();
+      save();
+      input.focus();
+    });
+    input.addEventListener('input', function () {
+      var raw = cleanScoreText(input.value);
+      if (raw !== input.value) input.value = raw;
+      state.rounds[r][p][field] = raw === '' ? null : (raw === '-' ? '-' : parseInt(raw, 10));
+      input.classList.toggle('negative', scoreValue(raw) < 0);
+      btn.textContent = signLabel(raw);
+      updateCellSum(sumEl, state.rounds[r][p]);
+      renderTotals();
+      save();
+    });
+    row.appendChild(btn);
+    row.appendChild(input);
+    wrap.appendChild(row);
+    return wrap;
+  }
+
   function renderRounds() {
     roundsBody.innerHTML = '';
     state.rounds.forEach(function (round, r) {
@@ -326,25 +445,17 @@
       num.appendChild(delBtn);
       tr.appendChild(num);
       for (var p = 0; p < state.players.length; p++) {
+        if (typeof round[p] === 'number') round[p] = { can: null, cards: round[p] };
+        if (!round[p] || typeof round[p] !== 'object') round[p] = { can: null, cards: null };
+        var cell = round[p];
         var td = document.createElement('td');
-        var input = document.createElement('input');
-        input.type = 'number';
-        input.inputMode = 'numeric';
-        input.className = 'score-input';
-        input.setAttribute('aria-label', 'Round ' + (r + 1) + ' score for ' + state.players[p]);
-        var val = round[p];
-        if (val !== null && val !== undefined && val !== '') input.value = String(val);
-        (function (rr, pp, el) {
-          el.addEventListener('input', function () {
-            var raw = el.value;
-            state.rounds[rr][pp] = raw === '' ? null : parseInt(raw, 10);
-            el.classList.toggle('negative', scoreValue(raw) < 0);
-            renderTotals();
-            save();
-          });
-        })(r, p, input);
-        if (scoreValue(val) < 0) input.classList.add('negative');
-        td.appendChild(input);
+        td.className = 'score-cell';
+        var sumEl = document.createElement('div');
+        sumEl.className = 'cell-sum';
+        td.appendChild(makeField(r, p, 'can', 'Canastas', cell.can, sumEl));
+        td.appendChild(makeField(r, p, 'cards', 'Cards', cell.cards, sumEl));
+        td.appendChild(sumEl);
+        updateCellSum(sumEl, cell);
         tr.appendChild(td);
       }
       roundsBody.appendChild(tr);
@@ -381,7 +492,7 @@
     var sums = totals();
     var best = Math.max.apply(null, sums);
     var anyScore = state.rounds.some(function (round) {
-      return round.some(function (v) { return v !== null && v !== undefined && v !== ''; });
+      return round.some(function (cell) { return cellHasValue(cell); });
     });
     sums.forEach(function (sum) {
       var td = document.createElement('td');
@@ -421,7 +532,7 @@
       names.push(n === '' ? defaultName(i) : n);
     }
     var firstRound = [];
-    for (var j = 0; j < setupCount; j++) firstRound.push(null);
+    for (var j = 0; j < setupCount; j++) firstRound.push({ can: null, cards: null });
     state = { players: names, rounds: [firstRound] };
     save();
     renderGame();
@@ -431,7 +542,7 @@
 
   document.getElementById('add-round-btn').addEventListener('click', function () {
     var round = [];
-    for (var i = 0; i < state.players.length; i++) round.push(null);
+    for (var i = 0; i < state.players.length; i++) round.push({ can: null, cards: null });
     state.rounds.push(round);
     save();
     renderRounds();
