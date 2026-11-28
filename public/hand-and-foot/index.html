@@ -300,6 +300,13 @@
     return isNaN(n) ? 0 : n;
   }
 
+  function cleanScoreText(s) {
+    var neg = s.charAt(0) === '-';
+    var digits = s.replace(/[^0-9]/g, '');
+    if (digits === '') return neg ? '-' : '';
+    return (neg ? '-' : '') + digits;
+  }
+
   function cellTotal(cell) {
     if (!cell) return 0;
     if (typeof cell === 'number') return cell;
@@ -377,7 +384,7 @@
     btn.setAttribute('aria-label', 'Flip sign of ' + label.toLowerCase() + ' for ' + state.players[p] + ', round ' + (r + 1));
     btn.title = 'Make negative / positive';
     var input = document.createElement('input');
-    input.type = 'number';
+    input.type = 'text';
     input.inputMode = 'numeric';
     input.className = 'score-input';
     input.setAttribute('aria-label', 'Round ' + (r + 1) + ' ' + label.toLowerCase() + ' for ' + state.players[p]);
@@ -399,7 +406,8 @@
       input.focus();
     });
     input.addEventListener('input', function () {
-      var raw = input.value;
+      var raw = cleanScoreText(input.value);
+      if (raw !== input.value) input.value = raw;
       state.rounds[r][p][field] = raw === '' ? null : (raw === '-' ? '-' : parseInt(raw, 10));
       input.classList.toggle('negative', scoreValue(raw) < 0);
       btn.textContent = signLabel(raw);
